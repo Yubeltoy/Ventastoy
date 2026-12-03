@@ -94,12 +94,16 @@ button.primary:disabled{opacity:.5;}
 .tabbar{display:flex; gap:6px; padding-block:2px 10px; max-width:560px; margin:0 auto;}
 .tab-btn{flex:1; text-align:center; padding:9px; border-radius:10px; border:1px solid var(--border); background:var(--surface); color:var(--muted); font-weight:700; font-size:.88rem; cursor:pointer; font-family:inherit;}
 .tab-btn.active{background:var(--accent); color:var(--accent-contrast); border-color:var(--accent);}
-.client-card{display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; padding:12px 0; border-top:1px solid var(--border); gap:10px;}
+.client-card{padding:12px 0; border-top:1px solid var(--border);}
 .client-card:first-child{border-top:none; padding-top:0;}
+.client-header{display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;}
 .client-name{font-weight:600; font-size:.95rem; min-width:0; overflow-wrap:anywhere; flex:1 1 auto;}
-.client-days{font-weight:400; font-size:.8rem; color:var(--muted); margin-top:2px;}
 .client-debt{font-family:'Quicksand'; font-variant-numeric:tabular-nums; font-size:1.05rem; flex-shrink:0;}
 .client-debt.zero{color:var(--muted); font-weight:400;}
+.client-items{margin-top:6px;}
+.client-item{display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; padding:3px 0; font-size:.82rem; color:var(--muted);}
+.client-item .prod{overflow-wrap:anywhere; min-width:0;}
+.client-item .amt{flex-shrink:0; font-variant-numeric:tabular-nums;}
 .edit-item{padding:12px 0; border-top:1px solid var(--border);}
 .edit-item:first-child{border-top:none; padding-top:0;}
 .edit-summary{display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;}
@@ -637,65 +641,88 @@ button.primary:disabled{opacity:.5;}
     return Math.round((b - a) / MS);
   };
 
-  var computeBalances = function(){
-    var map = {};
-    var movByClient = {};
+  var sortByFechaTs_ = function(x, y){
+    var fa = parseLocalDate_(x.fecha), fb = parseLocalDate_(y.fecha);
+    if(fa && fb && fa.getTime() !== fb.getTime()) return fa - fb;
+    return (x.ts || 0) - (y.ts || 0);
+  };
+
+  // Deuda por cliente: cada abono se aplica primero a la compra más antigua
+  // que todavía tenga saldo pendiente (FIFO), y cada producto impago muestra
+  // sus propios días sin pagar.
+  var computeClientDebts_ = function(){
+    var ventasByClient = {};
+    var abonosByClient = {};
+    var displayName = {};
+
     log.forEach(function(it){
       var name = (it.cliente || '').trim();
       if(!name) return;
       var key = name.toLowerCase();
-      if(!map[key]) map[key] = { name: name, debt: 0 };
-      map[key].debt += it.total;
-      (movByClient[key] = movByClient[key] || []).push({ fecha: it.fecha, ts: it.ts, monto: it.total });
+      displayName[key] = name;
+      (ventasByClient[key] = ventasByClient[key] || []).push({
+        fecha: it.fecha, ts: it.ts, producto: it.producto, total: it.total, restante: it.total
+      });
     });
     abonos.forEach(function(a){
       var name = (a.cliente || '').trim();
       if(!name) return;
       var key = name.toLowerCase();
-      if(!map[key]) map[key] = { name: name, debt: 0 };
-      map[key].debt -= a.monto;
-      (movByClient[key] = movByClient[key] || []).push({ fecha: a.fecha, ts: a.ts, monto: -a.monto });
+      displayName[key] = name;
+      (abonosByClient[key] = abonosByClient[key] || []).push({ fecha: a.fecha, ts: a.ts, monto: a.monto });
     });
 
     var hoy = new Date();
-    Object.keys(map).forEach(function(key){
-      var b = map[key];
-      b.diasDebiendo = null;
-      if(Math.round(b.debt * 100) <= 0) return;
-      var movs = (movByClient[key] || []).slice().sort(function(x, y){
-        var fa = parseLocalDate_(x.fecha), fb = parseLocalDate_(y.fecha);
-        if(fa && fb && fa.getTime() !== fb.getTime()) return fa - fb;
-        return (x.ts || 0) - (y.ts || 0);
+    var result = [];
+    Object.keys(displayName).forEach(function(key){
+      var ventasList = (ventasByClient[key] || []).slice().sort(sortByFechaTs_);
+      var abonosList = (abonosByClient[key] || []).slice().sort(sortByFechaTs_);
+      var totalAbonos = abonosList.reduce(function(s, a){ return s + a.monto; }, 0);
+
+      ventasList.forEach(function(v){
+        if(totalAbonos <= 0) return;
+        var aplicar = Math.min(v.restante, totalAbonos);
+        v.restante -= aplicar;
+        totalAbonos -= aplicar;
       });
-      var saldo = 0, desde = null;
-      movs.forEach(function(m){
-        saldo += m.monto;
-        if(Math.round(saldo * 100) <= 0){ desde = null; }
-        else if(desde === null){ desde = parseLocalDate_(m.fecha); }
+
+      var pendientes = ventasList.filter(function(v){ return Math.round(v.restante * 100) > 0; });
+      var totalDeuda = pendientes.reduce(function(s, v){ return s + v.restante; }, 0);
+      if(Math.round(totalDeuda * 100) <= 0) return;
+
+      pendientes.forEach(function(v){
+        var f = parseLocalDate_(v.fecha);
+        v.dias = f ? Math.max(daysBetween_(f, hoy), 0) : null;
       });
-      if(desde) b.diasDebiendo = Math.max(daysBetween_(desde, hoy), 0);
+
+      result.push({ name: displayName[key], debt: totalDeuda, items: pendientes });
     });
 
-    return Object.keys(map).map(function(k){ return map[k]; }).sort(function(a,b){ return b.debt - a.debt; });
+    result.sort(function(a, b){ return b.debt - a.debt; });
+    return result;
   };
 
   var renderClientList = function(){
-    var balances = computeBalances().filter(function(b){ return Math.round(b.debt*100) > 0; });
+    var clientes = computeClientDebts_();
     clientListEl.innerHTML = '';
-    clientEmptyEl.hidden = balances.length > 0;
+    clientEmptyEl.hidden = clientes.length > 0;
     clientEmptyEl.textContent = 'Nadie debe por ahora.';
-    balances.forEach(function(b){
+    clientes.forEach(function(c){
       var row = document.createElement('div');
       row.className = 'client-card';
-      var debtClass = Math.round(b.debt*100) === 0 ? 'zero' : '';
-      var diasHtml = '';
-      if(b.diasDebiendo !== null && b.diasDebiendo !== undefined){
-        var txt = b.diasDebiendo === 0 ? 'Debe desde hoy' : ('Debe hace ' + b.diasDebiendo + (b.diasDebiendo === 1 ? ' día' : ' días'));
-        diasHtml = '<div class="client-days">' + txt + '</div>';
-      }
+      var itemsHtml = c.items.map(function(v){
+        var diasTxt = v.dias === null ? '' : (v.dias === 0 ? 'hoy' : ('hace ' + v.dias + (v.dias === 1 ? ' día' : ' días')));
+        return '<div class="client-item">' +
+          '<div class="prod">' + escapeHtml(v.producto || 'Producto') + (diasTxt ? ' · ' + diasTxt : '') + '</div>' +
+          '<div class="amt">' + fmt(v.restante) + '</div>' +
+          '</div>';
+      }).join('');
       row.innerHTML =
-        '<div class="client-name">' + escapeHtml(b.name) + diasHtml + '</div>' +
-        '<div class="client-debt ' + debtClass + '">' + fmt(b.debt) + '</div>';
+        '<div class="client-header">' +
+          '<div class="client-name">' + escapeHtml(c.name) + '</div>' +
+          '<div class="client-debt">' + fmt(c.debt) + '</div>' +
+        '</div>' +
+        '<div class="client-items">' + itemsHtml + '</div>';
       clientListEl.appendChild(row);
     });
   };
