@@ -314,6 +314,14 @@ button.primary:disabled{opacity:.5;}
     </div>
 
     <div class="card" style="display:flex; flex-direction:column; gap:8px;">
+      <h2 style="font-size:.95rem;">🔄 Sincronizar con el Sheet</h2>
+      <p style="font-size:.84rem; color:var(--muted); margin:0;">Actualizar trae de nuevo todo lo del Sheet sin borrar nada. Limpiar además elimina de este dispositivo cualquier venta o pago que nunca llegó a guardarse en el Sheet.</p>
+      <button class="small-btn" id="syncBtn">Actualizar</button>
+      <button class="small-btn" id="cleanBtn" style="color:var(--danger);">Limpiar y resincronizar</button>
+      <span class="count" id="syncStatus"></span>
+    </div>
+
+    <div class="card" style="display:flex; flex-direction:column; gap:8px;">
       <h2 style="font-size:.95rem;">💾 Respaldo local</h2>
       <p style="font-size:.84rem; color:var(--muted); margin:0;">Tus ventas quedan guardadas en este teléfono además de en Sheets. Puedes exportarlas como texto para copiarlas donde quieras.</p>
       <button class="small-btn" id="exportBtn">Copiar ventas de hoy</button>
@@ -1024,6 +1032,33 @@ button.primary:disabled{opacity:.5;}
       .catch(function(){ statusEl.textContent = 'No se pudo conectar. Revisa tu internet o que la implementación siga activa.'; });
   });
 
+  document.getElementById('syncBtn').addEventListener('click', function(){
+    var statusEl = document.getElementById('syncStatus');
+    statusEl.textContent = 'Actualizando...';
+    pedirDatos(clave)
+      .then(function(data){
+        if(data && data.error) throw new Error('clave');
+        aplicarDatos(data);
+        statusEl.textContent = '✅ Actualizado. Tu Sheet tiene ' + (data.ventas || []).length + ' ventas y ' + (data.pagos || []).length + ' pagos.';
+      })
+      .catch(function(){ statusEl.textContent = 'No se pudo conectar. Revisa tu internet.'; });
+  });
+
+  document.getElementById('cleanBtn').addEventListener('click', function(){
+    var statusEl = document.getElementById('syncStatus');
+    var seguro = confirm('Esto va a borrar de este dispositivo cualquier venta o pago que no esté guardado en tu Google Sheet (por ejemplo, pruebas o fallos de conexión). ¿Continuar?');
+    if(!seguro) return;
+    statusEl.textContent = 'Limpiando...';
+    pedirDatos(clave)
+      .then(function(data){
+        if(data && data.error) throw new Error('clave');
+        replaceFromServer(data.ventas || [], data.pagos || []);
+        refrescarVistas_();
+        statusEl.textContent = '✅ Listo. Ahora tienes exactamente ' + (data.ventas || []).length + ' ventas y ' + (data.pagos || []).length + ' pagos, igual que tu Sheet.';
+      })
+      .catch(function(){ statusEl.textContent = 'No se pudo conectar. Revisa tu internet.'; });
+  });
+
   document.getElementById('exportBtn').addEventListener('click', function(){
     var today = todayStr();
     var todays = log.filter(function(it){ return it.fecha === today; });
@@ -1105,14 +1140,39 @@ button.primary:disabled{opacity:.5;}
     safeSet(ABONO_KEY, abonos);
   };
 
-  var aplicarDatos = function(data){
-    if(!data || data.error) return;
-    mergeFromServer(data.ventas || [], data.pagos || []);
+  // Reemplaza lo local por EXACTAMENTE lo que tiene el Sheet, sin conservar
+  // nada que no esté ahí (sirve para quitar pruebas o entradas que nunca
+  // se llegaron a guardar).
+  var replaceFromServer = function(serverVentas, serverPagos){
+    log = serverVentas.map(function(sv){
+      return {
+        id: sv.id, fecha: sv.fecha, producto: sv.producto, cliente: sv.cliente,
+        precio: sv.precio, observacion: sv.observacion, metodo: sv.metodo, numTrans: sv.numTrans,
+        pagado: 0, total: sv.precio, ts: parseFechaTs(sv.fecha), synced: true
+      };
+    });
+    safeSet(STORE_KEY, log);
+    abonos = serverPagos.map(function(sp){
+      return {
+        id: sp.id, fecha: sp.fecha, cliente: sp.cliente, monto: sp.monto,
+        metodo: sp.metodo, numTrans: sp.numTrans, ts: parseFechaTs(sp.fecha), synced: true
+      };
+    });
+    safeSet(ABONO_KEY, abonos);
+  };
+
+  var refrescarVistas_ = function(){
     render();
     populateClienteSelects();
     renderClientes();
     renderReporte();
     renderEditar();
+  };
+
+  var aplicarDatos = function(data){
+    if(!data || data.error) return;
+    mergeFromServer(data.ventas || [], data.pagos || []);
+    refrescarVistas_();
   };
   var cargarDesdeSheet = function(){
     if(!clave) return;
