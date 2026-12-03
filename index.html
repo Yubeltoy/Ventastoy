@@ -1119,7 +1119,10 @@ button.primary:disabled{opacity:.5;}
         ts: loc ? loc.ts : parseFechaTs(sv.fecha), synced: true
       };
     });
-    log.forEach(function(it){ if(!serverIds[it.id]) merged.push(it); });
+    // Conserva solo lo local que todavía no se había confirmado con el servidor
+    // (pendiente de enviar). Si algo ya estaba sincronizado y el servidor ya no
+    // lo tiene, es porque se eliminó en otro dispositivo: no se vuelve a agregar.
+    log.forEach(function(it){ if(!serverIds[it.id] && !it.synced) merged.push(it); });
     log = merged;
     safeSet(STORE_KEY, log);
 
@@ -1135,7 +1138,7 @@ button.primary:disabled{opacity:.5;}
         ts: loc ? loc.ts : parseFechaTs(sp.fecha), synced: true
       };
     });
-    abonos.forEach(function(a){ if(!serverAbonoIds[a.id]) mergedAbonos.push(a); });
+    abonos.forEach(function(a){ if(!serverAbonoIds[a.id] && !a.synced) mergedAbonos.push(a); });
     abonos = mergedAbonos;
     safeSet(ABONO_KEY, abonos);
   };
