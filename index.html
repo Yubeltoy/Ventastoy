@@ -680,9 +680,10 @@ button.primary:disabled{opacity:.5;}
   };
 
   var renderClientList = function(){
-    var balances = computeBalances();
+    var balances = computeBalances().filter(function(b){ return Math.round(b.debt*100) > 0; });
     clientListEl.innerHTML = '';
     clientEmptyEl.hidden = balances.length > 0;
+    clientEmptyEl.textContent = 'Nadie debe por ahora.';
     balances.forEach(function(b){
       var row = document.createElement('div');
       row.className = 'client-card';
