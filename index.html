@@ -1193,6 +1193,17 @@ button.primary:disabled{opacity:.5;}
   document.getElementById('fecha').value = todayStr();
   document.getElementById('pagoFecha').value = todayStr();
   cargarDesdeSheet();
+
+  // Para que los cambios de otros dispositivos aparezcan casi al instante:
+  // revisa el Sheet solo cuando la app está a la vista (no gasta datos de
+  // fondo), cada 15 segundos, y también apenas vuelves a ella.
+  setInterval(function(){
+    if(document.visibilityState === 'visible') cargarDesdeSheet();
+  }, 15000);
+  document.addEventListener('visibilitychange', function(){
+    if(document.visibilityState === 'visible') cargarDesdeSheet();
+  });
+  window.addEventListener('focus', cargarDesdeSheet);
 })();
 </script>
 </body>
